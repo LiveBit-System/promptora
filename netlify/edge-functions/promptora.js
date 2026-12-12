@@ -12,6 +12,7 @@ const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj, null, 2), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 
 let cached = null;
+const bad = new Map(); // model -> time it failed, skipped for 10 minutes
 async function pickModels(key) {
   const forced = Netlify.env.get('NVIDIA_MODEL');
   if (cached) return forced ? [forced, ...cached] : cached;
@@ -47,7 +48,9 @@ export default async (req) => {
   const { system, user, max, temp } = build(body.mode, body.data);
   let last = 0;
 
-  for (const model of await pickModels(key)) {
+  const now = Date.now();
+  const list = (await pickModels(key)).filter(m => !(bad.get(m) > now - 600000));
+  for (const model of list.length ? list : await pickModels(key)) {
     const r = await fetch(`${API}/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -66,6 +69,7 @@ export default async (req) => {
       });
     }
     last = r.status;
+    if (r.status !== 429) bad.set(model, Date.now());
     if (r.status === 429) return json({ error: 'busy' }, 429);
     if (r.status === 401 || r.status === 403) return json({ error: 'bad_key' }, 500);
     // 404 / 400 / 5xx: this model can't serve us right now, try the next one

@@ -25,7 +25,7 @@ export const CATS = {
 const FORMAT = {
   chat: `Format: Markdown with these sections, in this order: Role, Goal, Context, Detailed requirements (bullets), Constraints and what to avoid, Step-by-step process, Output format, Final quality check. Write as instructions addressed to the AI ("You are…", "Do…").`,
   claude: `Format: use XML tags, in this order: <role>, <context>, <task>, <requirements> (bullets), <constraints>, <process>, <output_format>, <quality_check>. Write as direct instructions to Claude. Explain the why behind important rules in one short clause.`,
-  mj: `Format: ONE dense paragraph for Midjourney, always in English regardless of the language setting: main subject with concrete details, action, environment, composition and camera (shot type, angle, lens in mm), lighting, color palette, medium or art style, mood, fine details and textures. Then parameters at the very end: --ar W:H (pick the right ratio) --style raw --v 7, plus --no for things to exclude when useful. No artist names of living people. No line breaks.`,
+  mj: `Format: ONE paragraph for Midjourney, always in English regardless of the language setting, written as natural comma-separated descriptive phrases (real phrases with commas, never a run-on keyword list without punctuation), 60–120 words, most important things first: main subject with concrete details, action, environment, composition and camera (shot type, angle, lens in mm), lighting, color palette, medium or art style, mood, a few fine textures. Then parameters at the very end: --ar W:H (pick the right ratio) --style raw --v 7, plus --no with at most 5 short items when useful. No camera exposure numbers (ISO, shutter speed). No artist names of living people. No line breaks.`,
   imggen: `Format: 1–3 rich descriptive paragraphs for an image model: subject with concrete details, setting, composition and camera, lighting, color palette, style or medium, mood, textures. If the image must contain text, put the exact text in double quotes and describe its font and placement. End with a line "Avoid:" listing what must not appear.`,
   video: `Format: for a text-to-video model. First a short "Overall look" paragraph (style, color grade, lens, mood, aspect ratio, total duration). Then a timed shot list, one line per shot: "0–3s: shot type, camera movement, what happens, lighting". Then an "Audio" line (music, sound effects, dialogue if any). Keep every shot physically plausible and continuous.`,
   builder: `Format: a build spec for an AI coding agent. Sections: Overview, Users, Features (each with acceptance criteria), Screens and UI details (layout, colors, typography, states), Tech stack and architecture, Data model, Edge cases and error handling, Build plan in phases (each phase ends in something runnable and tested), Definition of done. Tell the agent to verify its work after each phase.`,
@@ -130,9 +130,18 @@ export function build(mode, raw) {
 The user wants an AI tool (${d.tool}) to create: ${CATS[d.cat].he} (${d.cat}).
 Your job now is NOT to write the prompt. Find the 3 to 5 missing details that would change the final result the most for this specific idea. For this kind of work the usual high-impact details are: ${CATS[d.cat].focus}. Skip anything the user already stated. Never ask vague questions like "what is your goal".
 Write each question in natural, friendly Hebrew, at most 12 words. For each question give 3 or 4 concrete, clearly different answer options in Hebrew (2 to 6 words each), the way an expert would offer them, most fitting first.
-${SAFETY} If you refuse, reply with only {"blocked":"one short, friendly Hebrew sentence explaining that Promptora can't help with this, and a legitimate alternative if there is one"}.
-Otherwise reply with ONLY minified JSON, no markdown fences:
-{"understood":"one sharp Hebrew sentence restating what they want","questions":[{"q":"...","options":["...","...","..."]}]}`,
+${SAFETY} If you refuse, reply with only one line: BLOCKED: (one short, friendly Hebrew sentence explaining that Promptora can't help with this, and a legitimate alternative if there is one)
+Otherwise reply in exactly this plain-text shape and nothing else (no JSON, no markdown):
+UNDERSTOOD: (one sharp Hebrew sentence restating what they want)
+Q: (question 1)
+- (option)
+- (option)
+- (option)
+Q: (question 2)
+- (option)
+- (option)
+- (option)
+(and so on, 3 to 5 questions)`,
       user: brief(d),
     };
   }
@@ -152,17 +161,30 @@ export function stripThink(t) {
 }
 
 export function parseQuestions(text) {
-  const t = stripThink(text);
+  const t = stripThink(text).replace(/```[a-z]*\n?/gi, '');
+  const bl = t.match(/^\s*BLOCKED:\s*(.+)$/m);
+  if (bl) return { blocked: bl[1].trim() };
+  // Plain-text format
+  let understood = '';
+  const qs = [];
+  for (const raw of t.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    let m;
+    if ((m = line.match(/^UNDERSTOOD:\s*(.+)$/i))) understood = m[1].trim();
+    else if ((m = line.match(/^(?:Q\d*\s*[:.)]|\d+[.)])\s*(.+)$/i))) qs.push({ q: m[1].trim(), options: [] });
+    else if ((m = line.match(/^[-•*–]\s*(.+)$/)) && qs.length) qs[qs.length - 1].options.push(m[1].trim());
+  }
+  const good = qs.filter(q => q.q && q.options.length >= 2).slice(0, 5).map(q => ({ q: q.q, options: q.options.slice(0, 4) }));
+  if (good.length) return { understood, questions: good };
+  // Fallback: JSON (older format)
   const a = t.indexOf('{'), b = t.lastIndexOf('}');
   if (a < 0 || b <= a) return null;
   try {
     const j = JSON.parse(t.slice(a, b + 1));
     if (j.blocked) return { blocked: String(j.blocked) };
-    const qs = (j.questions || [])
-      .filter(q => q && q.q)
-      .slice(0, 5)
-      .map(q => ({ q: String(q.q), options: (q.options || []).map(String).slice(0, 4) }));
-    return qs.length ? { understood: String(j.understood || ''), questions: qs } : null;
+    const q2 = (j.questions || []).filter(q => q && q.q).slice(0, 5).map(q => ({ q: String(q.q), options: (q.options || []).map(String).slice(0, 4) }));
+    return q2.length ? { understood: String(j.understood || ''), questions: q2 } : null;
   } catch { return null; }
 }
 
