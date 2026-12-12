@@ -12,7 +12,7 @@ const json = (obj, status = 200) =>
   new Response(JSON.stringify(obj, null, 2), { status, headers: { 'content-type': 'application/json; charset=utf-8' } });
 
 let cached = null;
-const bad = new Map(); // model -> time it failed, skipped for 10 minutes
+const bad = new Map(); // model -> {t, status}: skipped for 3 minutes after it fails
 async function pickModels(key) {
   const forced = Netlify.env.get('NVIDIA_MODEL');
   if (cached) return forced ? [forced, ...cached] : cached;
@@ -35,7 +35,8 @@ export default async (req) => {
   // Open /api/promptora in a browser to check the setup (shows which models will be used, never the key).
   if (req.method === 'GET') {
     if (!key) return json({ ok: false, error: 'missing_key' });
-    return json({ ok: true, models: await pickModels(key) });
+    const skipped = Object.fromEntries([...bad].filter(([, v]) => v.t > Date.now() - 180000).map(([m, v]) => [m, v.status]));
+    return json({ ok: true, models: await pickModels(key), skipped });
   }
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
 
@@ -49,7 +50,7 @@ export default async (req) => {
   let last = 0;
 
   const now = Date.now();
-  const list = (await pickModels(key)).filter(m => !(bad.get(m) > now - 600000));
+  const list = (await pickModels(key)).filter(m => !(bad.get(m)?.t > now - 180000));
   for (const model of list.length ? list : await pickModels(key)) {
     const r = await fetch(`${API}/chat/completions`, {
       method: 'POST',
@@ -69,7 +70,7 @@ export default async (req) => {
       });
     }
     last = r.status;
-    if (r.status !== 429) bad.set(model, Date.now());
+    if (r.status === 404 || r.status === 410 || r.status >= 500) bad.set(model, { t: Date.now(), status: r.status });
     if (r.status === 429) return json({ error: 'busy' }, 429);
     if (r.status === 401 || r.status === 403) return json({ error: 'bad_key' }, 500);
     // 404 / 400 / 5xx: this model can't serve us right now, try the next one

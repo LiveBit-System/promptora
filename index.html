@@ -460,7 +460,9 @@ async function ask() {
   S.qs = []; S.picks = []; S.prompt = '';
   $('s1').hidden = true; $('err').hidden = true; waiting(true, `חושב כמו ${EXPERT_HE[S.cat]} על השאלות הנכונות…`); toTool();
   try {
-    const parsed = parseQuestions(await run('interview', () => {}));
+    const raw = await run('interview', () => {});
+    if (!raw.trim()) throw new Error('המנוע לא החזיר תשובה הפעם. נסו שוב.');
+    const parsed = parseQuestions(raw);
     waiting(false);
     if (parsed?.blocked) { $('s1').hidden = false; return fail(new Error(parsed.blocked)); }
     if (!parsed) return write();

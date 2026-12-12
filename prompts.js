@@ -124,7 +124,7 @@ export function build(mode, raw) {
   const d = clean(raw);
   if (mode === 'interview') {
     return {
-      max: 900,
+      max: 6000,
       temp: 0.5,
       system: `You are Promptora, a world-class prompt engineer who interviews people before writing a prompt, like a senior professional in their field would.
 The user wants an AI tool (${d.tool}) to create: ${CATS[d.cat].he} (${d.cat}).
@@ -147,13 +147,13 @@ Q: (question 2)
   }
   if (mode === 'refine') {
     return {
-      max: 3400,
+      max: 12000,
       temp: 0.6,
       system: writer(d),
       user: `${brief(d)}\n\nHere is the current prompt:\n<<<\n${d.prev}\n>>>\n\nRewrite the FULL prompt applying this change, and keep everything else that still fits: ${d.change}`,
     };
   }
-  return { max: 3400, temp: 0.7, system: writer(d), user: brief(d) };
+  return { max: 12000, temp: 0.7, system: writer(d), user: brief(d) };
 }
 
 export function stripThink(t) {
